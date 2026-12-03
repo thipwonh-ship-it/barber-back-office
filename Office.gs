@@ -131,13 +131,14 @@ function todayData(dateStr) {
 /** กล่องเตือนหน้าแรก — รวมสิ่งที่ค้าง/ผิดปกติ (ไม่รวมโอนปอน/บัญชี ซึ่งหน้าเว็บเติมเองจาก pond/bank) */
 function alertList(day) {
   const out = []; const today = ymd(todayBkk()); const S = shops().map(s => s.name);
+  const m1 = today.slice(0, 7) + '-01', inMonth = d => d < m1 ? m1 : d; // "ต้องดู" แสดงเฉพาะงานของเดือนนี้ — เดือนก่อนปิดงวด/จ่ายเงินเดือนแล้ว (owner สั่ง 3 ธ.ค.)
   // 1) เมื่อวานยังไม่กรอกยอด (นับตั้งแต่วันเริ่มระบบ) — ร้านที่มีคนลงเวลาแต่ไม่มีแถวยอด
   const y = ymd(new Date(todayBkk().getTime() - 86400000));
   if (y >= START_DATE) { const d = dailyRows(r => r.d === y), t = timeRows(r => r.d === y && !!r.tin); const miss = S.filter(s => t.some(r => r.shop === s) && !d.some(r => r.shop === s)); if (miss.length) out.push({ t: '✏️ ยังไม่กรอกยอด ' + y.slice(5) + ': ' + miss.join(', '), go: 'daily', b: 'กรอก' }); }
   // 2) ลารออนุมัติ
   try { const w = leaveRows(r => r.d >= today && !r.approved); const names = []; w.forEach(r => { if (!names.includes(r.name)) names.push(r.name); }); if (names.length) out.push({ t: '⏳ ลารออนุมัติ: ' + names.join(', '), go: 'lv', b: 'ดู' }); } catch (e) {}
   // 3) โอนที่กรอกไว้ไม่ตรงสลิป + ทิปโอนไม่ตรงกับที่ช่างกดหยิบ (7 วันล่าสุด)
-  try { const from = ymd(new Date(todayBkk().getTime() - 7 * 86400000)); const tk = tipTaken(); const all = dailyRows(r => r.d >= from && r.d < today); const sl = slipRows(x => x.d >= from && slipCounted(x) && x.amount != null);
+  try { const from = inMonth(ymd(new Date(todayBkk().getTime() - 7 * 86400000))); const tk = tipTaken(); const all = dailyRows(r => r.d >= from && r.d < today); const sl = slipRows(x => x.d >= from && slipCounted(x) && x.amount != null);
     const pt = {}; prodRows(x => x.d >= from && !x.cash).forEach(x => { const k = x.d + '|' + x.shop + '|' + x.name; pt[k] = (pt[k] || 0) + x.amt; }); const ptOf = r => pt[r.d + '|' + r.shop + '|' + r.name] || 0;
     const bad = all.filter(r => r.transfer > 0 || tipOf(r, tk) > 0 || ptOf(r) > 0).filter(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0); return s !== r.transfer + tipOf(r, tk) + ptOf(r); });
     if (bad.length) out.push({ t: '🧾 สลิปไม่ตรงยอดโอน ' + bad.length + ' รายการ (' + bad.slice(0, 3).map(r => r.name + ' ' + r.d.slice(5)).join(', ') + (bad.length > 3 ? ' …' : '') + ')', go: 'daily', b: 'ดู' });
@@ -151,9 +152,9 @@ const tdm = tipDue(); const td = Object.keys(tdm).map(k => tdm[k]); const late =
     if (over.length) out.push({ t: '🧴 ช่างกดหยิบค่าขายผลิตภัณฑ์เกินรายการขาย: ' + over.map(k => k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overOld)).join(', ') + ' — ตรวจสมุด/กรอกรายการขาย แล้วแจ้งช่าง', go: 'daily', b: 'ดู' });
     if (late.length) out.push({ t: '🧴 ค่าคอมขายผลิตภัณฑ์ค้างหยิบเกิน 1 วัน: ' + late.map(k => k.split('|')[1] + ' ' + money(pd[k].overdue)).join(', '), go: 'daily', b: 'ดู' }); } catch (e) {}
   // 3.4) ใบฝากเงินสดที่ระบบตรวจแล้วไม่ผ่าน (ยอดบนใบไม่ตรง / ไม่ใช่บัญชีร้าน / อ่านรูปไม่ได้)
-  try { const f14 = ymd(new Date(todayBkk().getTime() - 14 * 86400000)); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); if (bad.length) out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + bad.length + ' ใบ (' + bad.slice(-2).map(x => x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt)).join(', ') + ')', go: 'pond', b: 'ดู' }); } catch (e) {}
+  try { const f14 = inMonth(ymd(new Date(todayBkk().getTime() - 14 * 86400000))); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); if (bad.length) out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + bad.length + ' ใบ (' + bad.slice(-2).map(x => x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt)).join(', ') + ')', go: 'pond', b: 'ดู' }); } catch (e) {}
   // 3.3) เงินสดนับได้ (จากสมุด) ไม่ตรงกับที่ระบบควรมี — เตือนเฉพาะวันที่ "เริ่ม" ไม่ตรง · และเมื่อวานยังไม่กรอกยอดนับ
-  try { const cr = countRows(); if (cr.length) { const first = cr.reduce((m, x) => x.d < m ? x.d : m, cr[0].d); const f7 = ymd(new Date(todayBkk().getTime() - 7 * 86400000));
+  try { const cr = countRows(); if (cr.length) { const first = cr.reduce((m, x) => x.d < m ? x.d : m, cr[0].d); const f7 = inMonth(ymd(new Date(todayBkk().getTime() - 7 * 86400000)));
       S.forEach(s => { for (let i = 7; i >= 0; i--) { const dd = ymd(new Date(todayBkk().getTime() - i * 86400000)); if (dd < first || dd < f7) continue; const c = countInfo(dd, s); if (c.amount != null && c.newDiff && !c.ack) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + dd.slice(5) + ' ' + (c.newDiff < 0 ? 'ขาด ' : 'เกิน ') + money(Math.abs(c.newDiff)) + ' (นับได้ ' + money(c.amount) + ' / ควรมี ' + money(c.exp) + ')' + (c.reason ? ' — ' + c.reason : ''), go: 'daily', b: 'ดู', d: dd, shop: s }); } });
       if (y >= first) { const dy = dailyRows(r => r.d === y); const miss = S.filter(s => dy.some(r => r.shop === s) && countInfo(y, s).amount == null); if (miss.length) out.push({ t: '✏️ ยังไม่กรอกเงินสดนับได้ ' + y.slice(5) + ': ' + miss.join(', '), go: 'daily', b: 'กรอก', d: y, shop: miss[0] }); } } } catch (e) {}
   // 3.35) เงินสดที่มีคนมาเก็บ — รอ owner ยืนยันว่าได้รับ (เฉพาะ owner เห็น) · ที่ได้รับไม่ตรง เห็นทั้งคู่
