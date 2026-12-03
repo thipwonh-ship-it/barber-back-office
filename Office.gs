@@ -3,7 +3,7 @@ function officeApi(a, p) {
   const owner = a.role === 'owner';
   switch (p.api) {
     case 'init': return { ok: true, today: p.withToday ? todayData(p.date) : null, me: a, shops: shops().map(s => s.name), barbers: barbers(false).map(b => ({ name: b.name, shop: b.shop, daily: b.daily, min: b.min })), rules: shops().reduce((o, s) => (o[s.name] = { method: s.method, rate: s.rate }, o), {}), types: expenseTypes(), months: monthList(), closed: list('CLOSED_MONTHS'), paid: list('PAID_MONTHS') };
-    case 'today': return todayData(p.date);
+    case 'today': return todayData(p.date, p.lite);
     case 'month': return monthData(p.ym, a);
     case 'daily_get': return dailyGet(p.date, p.shop);
     case 'daily_save': { const pv = prodCheck(p); if (!pv.ok) return pv; let cv = null; if ('count' in p) { cv = countValidate(p, pv.items); if (!cv.ok) return cv; } // เงินสดนับได้: บังคับกรอก · ไม่ตรงต้องมีเหตุผล (ตรวจก่อนบันทึก ไม่ให้ค้างครึ่งทาง)
@@ -68,8 +68,12 @@ function monthList() { const out = []; const d = todayBkk(); for (let i = 0; i <
 /* ---------- อ่านแผ่น ---------- */
 /** อ่านแผ่นตั้งแต่แถวแรกที่วันที่ ≥ START_DATE (ข้อมูลเก่าจาก Excel 1,343 แถวอยู่ด้านบน ไม่ต้องอ่าน) — อ่านคอลัมน์ A ก่อนเพื่อหาจุดเริ่ม ถูกกว่าอ่านทั้งแผ่น 16 คอลัมน์ ~10 เท่า */
 function rowsOf(name, cols) { return memoRead('rows:' + name + ':' + cols, () => { const s = sh(name); const last = s.getLastRow(); if (last < 2) return [];
-  const r0 = startRow(s, name, last); const mc = Math.min(cols, s.getMaxColumns()); /* แผ่นที่ยังไม่มีคอลัมน์ใหม่ (เช่น ยอดรายวัน Q) — อ่านเท่าที่มี แล้วเติมช่องว่าง ไม่ให้ error */
-  return r0 > last ? [] : s.getRange(r0, 1, last - r0 + 1, mc).getValues().map((r, k) => { while (r.length < cols) r.push(''); r.__row = r0 + k; return r; }); }); }
+  const mc = Math.min(cols, s.getMaxColumns()); /* แผ่นที่ยังไม่มีคอลัมน์ใหม่ (เช่น ยอดรายวัน Q) — อ่านเท่าที่มี แล้วเติมช่องว่าง ไม่ให้ error */
+  const fill = (rows, r0) => rows.map((r, k) => { while (r.length < cols) r.push(''); r.__row = r0 + k; return r; });
+  // ทางเร็ว: จุดเริ่มที่จำไว้ (CacheService) → อ่านครั้งเดียวตั้งแต่ "แถวก่อนจุดเริ่ม" แล้วตรวจขอบจากข้อมูลชุดเดียวกัน (เดิมอ่าน 2 ครั้ง: ตรวจขอบ + อ่านข้อมูล) · ไม่ผ่าน = ใช้ทางเดิม
+  try { const rc = +CacheService.getScriptCache().get('sr:' + name); if (rc >= 3 && rc <= last) { const v = s.getRange(rc - 1, 1, last - rc + 2, mc).getValues(); if (dateKey(v[1][0]) >= START_DATE && dateKey(v[0][0]) < START_DATE) return fill(v.slice(1), rc); } } catch (e) {}
+  const r0 = startRow(s, name, last);
+  return r0 > last ? [] : fill(s.getRange(r0, 1, last - r0 + 1, mc).getValues(), r0); }); }
 /** แถวแรกที่วันที่ ≥ START_DATE — จำไว้ใน CacheService 6 ชม. แล้วตรวจแค่ 2 เซลล์ (แถวนั้น ≥ START และแถวก่อนหน้า < START) · ถ้าไม่ตรงค่อยสแกนคอลัมน์ A ใหม่ */
 function startRow(s, name, last) {
   const key = 'sr:' + name; let c = null; try { c = CacheService.getScriptCache(); } catch (e) {}
@@ -115,7 +119,7 @@ function cashBalance(upTo) {
 }
 
 /* ---------- วันนี้ ---------- */
-function todayData(dateStr) {
+function todayData(dateStr, lite) {
   const day = dateStr && parseYmd(dateStr) ? dateStr : ymd(todayBkk()); const S = shops().map(s => s.name);
   const d = dailyRows(r => r.d === day), t = timeRows(r => r.d === day); const act = barbers(false);
   const byShop = S.map(s => ({ shop: s, heads: d.filter(r => r.shop === s).reduce((a, r) => a + r.heads, 0), sales: d.filter(r => r.shop === s).reduce((a, r) => a + r.sales, 0), wage: d.filter(r => r.shop === s).reduce((a, r) => a + r.paid, 0), staff: t.filter(r => r.shop === s).map(r => ({ name: r.name, tin: r.tin, tout: r.tout, late: r.late, status: r.status, distIn: r.distIn, distOut: r.distOut, shift: r.shift })) }));
@@ -125,7 +129,10 @@ function todayData(dateStr) {
   const offToday = act.filter(b => ex[b.name] && ex[b.name].off.includes(wd) && !punched.includes(b.name)).map(b => b.name);
   const ymStr = day.slice(0, 7); const tg = targets(ymStr); const md = dailyRows(r => r.d.slice(0, 7) === ymStr);
   const mtd = S.map(s => ({ shop: s, heads: md.filter(r => r.shop === s).reduce((a, r) => a + r.heads, 0), target: tg[s] || 0, sales: md.filter(r => r.shop === s).reduce((a, r) => a + r.sales, 0) }));
-  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: alertList(day), cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber: d.map(r => ({ name: r.name, shop: r.shop, heads: r.heads, sales: r.sales, wage: r.paid })).sort((a, b) => S.indexOf(a.shop) - S.indexOf(b.shop) || (a.name < b.name ? -1 : 1)) };
+  const perBarber = d.map(r => ({ name: r.name, shop: r.shop, heads: r.heads, sales: r.sales, wage: r.paid })).sort((a, b) => S.indexOf(a.shop) - S.indexOf(b.shop) || (a.name < b.name ? -1 : 1));
+  // lite = ดูย้อนหลังในหน้าแรก: ส่งเฉพาะส่วนที่ขึ้นกับวันที่ (ยอด/เข้างาน/เป้า) — กล่องต้องดู เงินสด โอนปอน บัญชี ไม่ขึ้นกับวันที่ หน้าเว็บใช้ของรอบล่าสุด (ไม่ต้องอ่านอีก 6-7 แผ่น)
+  if (lite && day !== ymd(todayBkk())) return { ok: true, lite: true, date: day, byShop, notYet, offToday, mtd, perBarber };
+  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: alertList(day), cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber };
 }
 
 /** กล่องเตือนหน้าแรก — รวมสิ่งที่ค้าง/ผิดปกติ (ไม่รวมโอนปอน/บัญชี ซึ่งหน้าเว็บเติมเองจาก pond/bank) */
