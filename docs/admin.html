@@ -117,8 +117,11 @@ const monthSel=(id,cur,fn)=>'<select id="'+id+'" onchange="'+fn+'">'+INIT.months
 const shopSel=(id,cur)=>'<select id="'+id+'">'+INIT.shops.map(s=>'<option'+(s===cur?' selected':'')+'>'+s+'</option>').join('')+'</select>';
 
 /* ---------- วันนี้ ---------- */
-async function pToday(el,date){ const d=await api({api:'today',date:date||TODAY}); if(!d.ok) throw new Error(d.msg); renderToday(el,d); }
+/* ดูย้อนหลัง = ขอแบบ lite (เฉพาะยอด/เข้างานของวันนั้น) แล้วใช้ ต้องดู/เงินสด/บัญชี จากรอบเต็มล่าสุด — เร็วกว่าเพราะหลังบ้านอ่านแผ่นน้อยลง */
+let TD_FULL=null;
+async function pToday(el,date){ const past=!!date&&date!==TODAY&&!!TD_FULL; let d=await api(past?{api:'today',date,lite:1}:{api:'today',date:date||TODAY}); if(!d.ok) throw new Error(d.msg); if(d.lite) d=Object.assign({},TD_FULL,d); renderToday(el,d); }
 function renderToday(el,d){
+  if(!d.lite&&d.date===TODAY) TD_FULL=d;
   if(d.home) HM=d.home; const own=ME.role==='owner';
   let h='<div class="card"><div class="row"><div><h2>🏠 '+d.date+'</h2></div><div><input type="date" value="'+d.date+'" onchange="pToday($(\'pg_today\'),this.value)"></div></div>';
   h+='<div class="tiles">'+d.byShop.map(s=>'<div class="tile"><small>'+s.shop+'</small><b>'+s.heads+' หัว</b><small>'+n(s.sales)+' บ. · ค่าแรง '+n(s.wage)+'</small></div>').join('')+'</div>';
