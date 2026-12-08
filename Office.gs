@@ -270,16 +270,16 @@ function expenseAdd(a, p) {
 }
 
 /* ---------- โอนปอนรายวัน (ปิ๊ก) ---------- */
-function dailyPayRows() { return memoRead('dailypay', () => { const s = ss().getSheetByName(SH_DAILYPAY); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, 8).getValues(); }).map(r => ({ paidOn: dateKey(r[0]), name: String(r[1]).trim(), forDate: dateKey(r[2]), amt: num(r[3]), ded: num(r[7]), by: String(r[4] || ''), link: String(r[5] || '') })).filter(x => x.forDate >= START_DATE); }
+function dailyPayRows() { return memoRead('dailypay', () => { const s = ss().getSheetByName(SH_DAILYPAY); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, Math.min(10, s.getMaxColumns())).getValues(); }).map(r => ({ paidOn: dateKey(r[0]), name: String(r[1]).trim(), forDate: dateKey(r[2]), amt: num(r[3]), ded: num(r[7]), sso: num(r[9]), by: String(r[4] || ''), link: String(r[5] || '') })).filter(x => x.forDate >= START_DATE); }
 function pondData() {
   const dailyB = barbers(false).filter(b => b.daily); const paid = dailyPayRows(); const today = todayBkk(); const out = { ok: true, barbers: [], today: [] };
   // เริ่มนับโอนรายวันตั้งแต่วันเริ่มใช้ระบบ (START_DATE) — ก่อนหน้านั้นจ่ายไปแล้วนอกระบบ
   const start = START_DATE;
   dailyB.forEach(b => {
-    const rows = byDateDesc(dailyRows(r => r.name === b.name && r.d >= start)).slice(0, 45).map(r => { const pd = paid.find(x => x.name === b.name && x.forDate === r.d); return { d: r.d, shop: r.shop, heads: r.heads, sales: r.sales, wage: r.paid, paid: !!pd, paidOn: pd ? pd.paidOn : '', link: pd ? pd.link : '', ded: pd ? pd.ded : 0 }; });
+    const rows = byDateDesc(dailyRows(r => r.name === b.name && r.d >= start)).slice(0, 45).map(r => { const pd = paid.find(x => x.name === b.name && x.forDate === r.d); return { d: r.d, shop: r.shop, heads: r.heads, sales: r.sales, wage: r.paid, paid: !!pd, paidOn: pd ? pd.paidOn : '', link: pd ? pd.link : '', ded: pd ? pd.ded : 0, sso: pd ? pd.sso : 0 }; });
     const due = rows.filter(r => !r.paid && r.wage > 0 && r.d <= ymd(new Date(today.getTime() - 2 * 86400000)));
     const mNow = ymd(today).slice(0, 7), mPrev = prevMonth(); // เบิกล่วงหน้า: เดือนนี้ + เดือนก่อน (ยอดของปลายเดือนก่อนอาจยังไม่ได้โอน)
-    out.barbers.push({ name: b.name, shop: b.shop, rows, due, dueTotal: due.reduce((a, r) => a + r.wage, 0), adv: [mNow, mPrev].map(m => advOf(b.name, m, paid)).filter(x => x.total > 0 || x.m === mNow), advDay: ADV_PER_DAY });
+    out.barbers.push({ name: b.name, shop: b.shop, rows, due, dueTotal: due.reduce((a, r) => a + r.wage, 0), adv: [mNow, mPrev].map(m => advOf(b.name, m, paid)).filter(x => x.total > 0 || x.m === mNow), advDay: ADV_PER_DAY, sso: ssoOf(b, paid), ssoDay: SSO_PER_DAY });
     out.today.push({ name: b.name, due: due.length, dueTotal: due.reduce((a, r) => a + r.wage, 0) });
   });
   return out;
@@ -291,6 +291,17 @@ function advOf(name, m, paid) {
   const total = expenseRows(m).filter(x => x.type === 'เบิกช่าง' && x.name === name).reduce((a, x) => a + x.amt, 0);
   const ded = (paid || dailyPayRows()).filter(x => x.name === name && x.forDate.slice(0, 7) === m).reduce((a, x) => a + x.ded, 0);
   return { m, total, ded, left: Math.max(0, total - ded) };
+}
+/** ปกส. ของช่างจ่ายรายวัน (owner 8 ธ.ค. 69): เดือนก่อนได้โบนัส → แผ่น เงินเดือน หักจากโบนัส · ไม่ได้โบนัส → หักจากค่าแรงรายวันของเดือนนี้ วันละ SSO_PER_DAY
+ *  หักแล้ว = คอลัมน์ J "หัก ปกส." ของ โอนรายวัน ที่ ยอดของวันที่ อยู่ในเดือนนี้ · เริ่มงวด SSO_FROM (งวดก่อนหน้าเก็บนอกระบบแล้ว) */
+const SSO_PER_DAY = 200, SSO_FROM = '2026-12';
+function ssoOf(b, paid) {
+  const m = prevMonth(), mNow = ym(todayBkk()); if (!b || !num(b.sso) || m < SSO_FROM) return null;
+  const md = dailyRows(r => r.d.slice(0, 7) === m); if (!md.some(r => r.name === b.name)) return null;
+  const tg = num(targets(m)[b.shop]), heads = md.filter(r => r.shop === b.shop).reduce((a, r) => a + r.heads, 0); const bonus = tg > 0 && heads >= tg;
+  const ded = (paid || dailyPayRows()).filter(x => x.name === b.name && x.forDate.slice(0, 7) === mNow).reduce((a, x) => a + x.sso, 0);
+  const total = bonus ? 0 : num(b.sso);
+  return { m, total, ded, left: Math.max(0, total - ded), bonus };
 }
 /** ยกเลิกรายการ "โอนแล้ว" (กดผิด) — ลบแถวในแผ่น โอนรายวัน */
 function pondUnpay(a, p) {
@@ -304,14 +315,16 @@ function pondPaid(a, p) {
   const today = todayBkk(); const s = ss().getSheetByName(SH_DAILYPAY) || (setup(), ss().getSheetByName(SH_DAILYPAY)); const d = dailyRows(r => r.name === name && dates.includes(r.d)); const done = dailyPayRows();
   let link = ''; if (p.image) { const f = saveImage(p.image, 'โอนรายวัน ' + ym(today), ymd(today) + ' ' + name, false); if (f) link = f.url; }
   let total = 0, dedTotal = 0; const lines = []; const deds = p.deds || {}; const left = {}; // เบิกคงเหลือต่อเดือน (หักได้ไม่เกินนี้)
+  const ssos = p.ssos || {}; const so = ssoOf(barberByName(name), done); let ssoLeft = so ? so.left : 0, ssoTotal = 0; const mNow = ym(today); ensureCols(s, 10, { 10: 'หัก ปกส.' });
   if (s.getRange(1, 8).getValue() === '') s.getRange(1, 8, 1, 2).setValues([['หักเบิก', 'โอนจริง']]);
   d.sort((x, y) => x.d < y.d ? -1 : 1).forEach(r => { if (done.find(x => x.name === name && x.forDate === r.d)) return;
     const m = r.d.slice(0, 7); if (!(m in left)) left[m] = advOf(name, m, done).left;
     const ded = Math.max(0, Math.min(Math.round(num(deds[r.d])), r.paid, left[m])); left[m] -= ded;
-    s.appendRow([today, name, parseYmd(r.d), r.paid, a.name, link, r.shop + ' ' + r.heads + ' หัว', ded || '', r.paid - ded]); total += r.paid - ded; dedTotal += ded;
-    lines.push(r.d + ' ' + money(r.paid) + (ded ? ' − หักเบิก ' + money(ded) + ' = ' + money(r.paid - ded) : '')); });
+    const sd = r.d.slice(0, 7) === mNow ? Math.max(0, Math.min(Math.round(num(ssos[r.d])), r.paid - ded, ssoLeft)) : 0; ssoLeft -= sd; ssoTotal += sd;
+    s.appendRow([today, name, parseYmd(r.d), r.paid, a.name, link, r.shop + ' ' + r.heads + ' หัว', ded || '', r.paid - ded - sd, sd || '']); total += r.paid - ded - sd; dedTotal += ded;
+    lines.push(r.d + ' ' + money(r.paid) + (ded ? ' − หักเบิก ' + money(ded) : '') + (sd ? ' − หัก ปกส. ' + money(sd) : '') + (ded || sd ? ' = ' + money(r.paid - ded - sd) : '')); });
   const leftAll = Object.keys(left).reduce((x, k) => x + left[k], 0);
-  if (lines.length) pushBarber(name, '💸 โอนค่าแรงแล้ว ' + money(total) + ' บาท\n' + lines.join('\n') + (dedTotal ? '\nหักเบิกล่วงหน้า ' + money(dedTotal) + ' · เบิกคงเหลือ ' + money(leftAll) : '') + '\nโดย ' + a.name + ' ' + nowText());
+  if (lines.length) pushBarber(name, '💸 โอนค่าแรงแล้ว ' + money(total) + ' บาท\n' + lines.join('\n') + (dedTotal ? '\nหักเบิกล่วงหน้า ' + money(dedTotal) + ' · เบิกคงเหลือ ' + money(leftAll) : '') + (ssoTotal ? '\nหักประกันสังคม ' + so.m + ' ' + money(ssoTotal) + ' · เหลือหัก ' + money(ssoLeft) : '') + '\nโดย ' + a.name + ' ' + nowText());
   return { ok: true, msg: 'บันทึกโอน ' + name + ' ' + money(total) + ' บาท (' + lines.length + ' วัน)', data: pondData() };
 }
 
@@ -319,22 +332,32 @@ function pondPaid(a, p) {
 function payrollData(ymStr) {
   ymStr = /^\d{4}-\d{2}$/.test(ymStr || '') ? ymStr : prevMonth(); if (ymStr < START_YM) ymStr = START_YM; const s = sh(SH_PAY);
   s.getRange('B2').setValue(parseYmd(ymStr + '-01')); SpreadsheetApp.flush();
-  const head = s.getRange('A5:O5').getValues()[0]; const rows = s.getRange('A6:O25').getValues().filter(r => r[0] !== '' && (num(r[2]) > 0 || num(r[12]) !== 0));
-  const people = rows.map(r => { const o = {}; head.forEach((h, i) => o[h] = r[i]); return { name: String(r[0]), shop: String(r[1]), days: num(r[2]), heads: num(r[3]), sales: num(r[4]), wage: num(r[5]), shopHeads: num(r[6]), target: num(r[7]), bonus: num(r[8]), advance: num(r[9]), sso: num(r[10]), dailyPaid: num(r[11]), net: num(r[12]), late: num(r[13]), lateMin: num(r[14]) }; });
+  const pw = Math.min(16, s.getMaxColumns()); const ex = barberExtra(); // P = สวัสดิการ/เดือน (ตั้งค่า!M)
+  const head = s.getRange(5, 1, 1, pw).getValues()[0]; const rows = s.getRange(6, 1, 20, pw).getValues().filter(r => r[0] !== '' && (num(r[2]) > 0 || num(r[12]) !== 0));
+  const people = rows.map(r => { const o = {}; head.forEach((h, i) => o[h] = r[i]); return { name: String(r[0]), shop: String(r[1]), days: num(r[2]), heads: num(r[3]), sales: num(r[4]), wage: num(r[5]), shopHeads: num(r[6]), target: num(r[7]), bonus: num(r[8]), advance: num(r[9]), sso: num(r[10]), dailyPaid: num(r[11]), net: num(r[12]), late: num(r[13]), lateMin: num(r[14]), extra: num(r[15]), bonusBy: (ex[String(r[0])] || {}).bonusText || '', carry: (barberByName(r[0]) || {}).daily && num(r[12]) < 0 ? -num(r[12]) : 0 }; });
   const shopsSum = s.getRange('A29:F31').getValues().map(r => ({ shop: String(r[0]), heads: num(r[1]), target: num(r[2]), hit: String(r[3]), sales: num(r[4]), wage: num(r[5]) }));
-  return { ok: true, ym: ymStr, people, shops: shopsSum, closed: list('CLOSED_MONTHS').includes(ymStr), paid: list('PAID_MONTHS').includes(ymStr), total: people.reduce((a, p) => a + p.net, 0) };
+  return { ok: true, ym: ymStr, people, shops: shopsSum, closed: list('CLOSED_MONTHS').includes(ymStr), paid: list('PAID_MONTHS').includes(ymStr), total: people.reduce((a, p) => a + Math.max(0, p.net), 0) }; // สุทธิติดลบ = ไม่ต้องโอน (ช่างจ่ายรายวัน: ยกไปหักรายวัน)
 }
 /** ปิดงวด: ล็อกเดือน + บันทึกโบนัสเป็นรายจ่าย (ประเภท โบนัส) ต่อร้าน เพื่อให้ P&L นับ */
 function closeMonth(ymStr) {
   if (!/^\d{4}-\d{2}$/.test(ymStr || '')) return { ok: false, msg: 'เดือนไม่ถูกต้อง' };
   if (list('CLOSED_MONTHS').includes(ymStr)) return { ok: false, msg: 'ปิดงวด ' + ymStr + ' แล้ว' };
   const pr = payrollData(ymStr); const x = sh(SH_EXP); const last = parseYmd(ymStr + '-01'); last.setMonth(last.getMonth() + 1); last.setDate(0);
-  const exist = expenseRows(ymStr).filter(r => r.type === 'โบนัส'); const byShop = {}; pr.people.forEach(p => { if (p.bonus > 0) byShop[p.shop] = (byShop[p.shop] || 0) + p.bonus; });
+  const exist = expenseRows(ymStr).filter(r => r.type === 'โบนัส'); const byShop = {};
+  // โบนัสลง P&L ตามร้าน: ช่างที่ตั้ง "โบนัสตามร้าน" (ตั้งค่า!N เช่น ราม=600,โลตัส=400) แยกตามร้านที่ถึงเป้า · คนอื่นลงร้านหลัก
+  const bex = barberExtra(), hit = {}; pr.shops.forEach(s => hit[s.shop] = s.target > 0 && s.heads >= s.target);
+  pr.people.forEach(p => { if (!(p.bonus > 0)) return; const bm = (bex[p.name] || {}).bonusBy || {}; let left = p.bonus;
+    Object.keys(bm).forEach(sn => { if (!hit[sn] || left <= 0) return; const v = Math.min(left, bm[sn]); byShop[sn] = (byShop[sn] || 0) + v; left -= v; });
+    if (left > 0) byShop[p.shop] = (byShop[p.shop] || 0) + left; });
   let n = 0; Object.keys(byShop).forEach(sName => { if (exist.find(r => r.shop === sName)) return; const row = x.getLastRow() + 1; x.getRange(row, 1, 1, X_LINK).setValues([[last, sName, 'โบนัส', '', byShop[sName], 'โบนัสถึงเป้า ' + ymStr + ' (ปิดงวด)', 'ระบบ', '']]); x.getRange(row, X_FROM).setValue('โอน/ทิพย์'); x.getRange(row, X_DATE).setNumberFormat('yyyy-mm-dd'); n++; });
+  // สวัสดิการ/เดือน (เช่น ค่าเปลี่ยนสาขา) → รายจ่าย "ค่าแรงพิเศษ" แบ่งเท่ากันทุกร้านที่ช่างประจำ (ร้านหลัก + ร้านตามวัน)
+  const exX = expenseRows(ymStr).filter(r => r.type === 'ค่าแรงพิเศษ');
+  pr.people.forEach(p => { if (!(p.extra > 0)) return; const sl = [p.shop].concat(Object.values((bex[p.name] || {}).alt || {})).filter((v, i, a2) => v && a2.indexOf(v) === i); const each = Math.round(p.extra / sl.length); const det = 'สวัสดิการ ' + p.name + ' ' + ymStr + ' (ปิดงวด)';
+    sl.forEach((sn, i) => { if (exX.find(r => r.shop === sn && r.detail === det)) return; const row = x.getLastRow() + 1; x.getRange(row, 1, 1, X_LINK).setValues([[last, sn, 'ค่าแรงพิเศษ', p.name, i === sl.length - 1 ? p.extra - each * (sl.length - 1) : each, det, 'ระบบ', '']]); x.getRange(row, X_FROM).setValue('โอน/ทิพย์'); x.getRange(row, X_DATE).setNumberFormat('yyyy-mm-dd'); n++; }); });
   addList('CLOSED_MONTHS', ymStr);
-  const lines = pr.people.map(p => '• ' + p.name + ' สุทธิ ' + money(p.net) + (p.bonus ? ' (โบนัส ' + money(p.bonus) + ')' : ''));
+  const lines = pr.people.map(p => '• ' + p.name + ' สุทธิ ' + money(p.net) + (p.bonus ? ' (โบนัส ' + money(p.bonus) + ')' : '') + (p.extra ? ' (สวัสดิการ ' + money(p.extra) + ')' : '') + (p.carry ? ' → ไม่ต้องโอน ยกไปหักรายวัน' : ''));
   pushAdmins('🔒 ปิดงวด ' + ymStr + ' แล้ว รวมจ่ายวันที่ 2 = ' + money(pr.total) + ' บาท\n' + lines.join('\n') + '\n\nโอนเสร็จแล้วกด "โอนแล้ว" ในแอป (แนบสลิปได้) หรือพิมพ์ "โอนแล้ว ' + ymStr + '" ในไลน์', ['owner'], null, true);
-  return { ok: true, msg: 'ปิดงวด ' + ymStr + ' แล้ว' + (n ? ' บันทึกโบนัส ' + n + ' ร้าน' : ''), data: payrollData(ymStr) };
+  return { ok: true, msg: 'ปิดงวด ' + ymStr + ' แล้ว' + (n ? ' บันทึกโบนัส/สวัสดิการ ' + n + ' รายการ' : ''), data: payrollData(ymStr) };
 }
 /** โอนแล้ว: สร้างสลิป PDF ทุกคน → เก็บ Drive → ส่งไลน์ช่าง (+ รูปสลิปโอนถ้ามี) */
 function confirmPaid(ymStr, slips) {
@@ -485,7 +508,7 @@ function bankData() {
   const days = {}; const day = k => days[k] = days[k] || { d: k, in: 0, tip: 0, slip: 0, nIn: 0, pond: 0, out: 0, top: 0, act: null };
   tr.forEach(r => { const o = day(r.d), t = tipOf(r, tk); o.in += r.transfer + t; o.tip += t; });
   slips.forEach(x => { const o = day(x.d); o.slip += x.amount; o.nIn++; });
-  pays.forEach(x => { day(x.paidOn).pond += x.amt - x.ded; }); // โอนจริง = ค่าแรง − หักเบิก
+  pays.forEach(x => { day(x.paidOn).pond += x.amt - x.ded - x.sso; }); // โอนจริง = ค่าแรง − หักเบิก − หัก ปกส.
   outs.forEach(x => { day(x.d).out += x.amt; });
   tops.forEach(x => { day(x.d).top += x.amt; });
   const list = Object.values(days).sort((a, b) => a.d < b.d ? -1 : 1); let bal = c.open || 0;
@@ -501,7 +524,7 @@ function bankData() {
   out.used = balance == null ? null : c.float - balance; out.give = pers(BANK_GIVE); out.adv = pers(BANK_ADV); out.low = FLOAT_LOW;
   out.tr = transferData(rows, today); // เงินโอนลูกค้า 3 ร้าน (mism/miss รายวันเลิกใช้ — คงไว้เป็นค่าว่างให้หน้าเว็บรุ่นเก่าไม่พัง)
   // รายการเคลื่อนไหวของวงเงิน: เติม (+) · โอนปอน (−, รวมต่อวัน/ช่าง) · รายการออก (−)
-  const pg = {}; pays.forEach(x => { const k = x.paidOn + '|' + x.name; const o = pg[k] = pg[k] || { d: x.paidOn, t: 'โอนค่าแรง ' + x.name, amt: 0, n: 0, kind: 'ปอน', link: x.link }; o.amt -= x.amt - x.ded; o.n++; });
+  const pg = {}; pays.forEach(x => { const k = x.paidOn + '|' + x.name; const o = pg[k] = pg[k] || { d: x.paidOn, t: 'โอนค่าแรง ' + x.name, amt: 0, n: 0, kind: 'ปอน', link: x.link }; o.amt -= x.amt - x.ded - x.sso; o.n++; });
   const mv = Object.values(pg).map(o => Object.assign(o, { detail: o.n + ' วัน' }))
     .concat(rows.filter(x => x.d >= from && x.kind === 'เติม').map(x => ({ d: x.d, t: 'เติมวงเงิน', amt: x.amt, detail: x.detail, id: x.id, status: x.status, by: x.by, link: x.link, kind: 'เติม', row: x.row })))
     .concat(rows.filter(x => x.d >= from && x.kind === 'ออก').map(x => ({ d: x.d, t: x.type + (x.name ? ' ' + x.name : ''), type: x.type, amt: -x.amt, detail: x.detail, id: x.id, status: x.status, by: x.by, link: x.link, kind: 'ออก', row: x.row })));

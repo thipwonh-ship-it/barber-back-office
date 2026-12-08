@@ -2,6 +2,7 @@
  * แผ่น "คิว": A วันที่ B เริ่ม C จบ D ร้าน E ช่าง F ลูกค้า G เบอร์ H ช่องทาง I สถานะ J ผู้ลง K ลงเมื่อ L รหัส M แจ้งกลุ่มเมื่อ N หมายเหตุ
  * ลาหยุด = แถวในแผ่น ลงเวลา สถานะ "ลา" (อนุมัติแล้ว) หรือ "รออนุมัติลา" (ช่างขอ รอปิ๊กอนุมัติ) · หมายเหตุ "#L7 · เหตุผล · ลงโดย X"
  * ปิ๊ก (Manager) อนุมัติ/ไม่อนุมัติ · ทิพย์ (Owner) ดูอย่างเดียว · ปิ๊กลงลาให้ช่าง = อนุมัติทันที
+ * ตั้งค่า: M5:M24 สวัสดิการ/เดือน · N5:N24 โบนัสตามร้าน (เช่น "ราม=600,โลตัส=400") ·
  * ตั้งค่า: K5:K24 วันหยุดประจำ (จ,อ,พ,พฤ,ศ,ส,อา) · L5:L24 ร้านตามวัน (เช่น "พ=Kraft") · M28:M30 นาทีต่อคิว
  * แจ้งกลุ่ม: คนลงคิวกดส่งข้อความ #Q.. เข้ากลุ่ม → OA reply (ฟรี ไม่ใช้โควตา push)
  */
@@ -38,10 +39,11 @@ function parseWd(s) { const out = []; String(s || '').split(/[,\s/]+/).forEach(t
 /** วันหยุดประจำ + ร้านตามวัน จาก ตั้งค่า K:L */
 function barberExtra() {
   if (_M.bex) return _M.bex;
-  const rows = sh(SH_SET).getRange(B_ROW0, 1, B_ROWS, 12).getValues(); const out = {};
+  const st = sh(SH_SET); const rows = st.getRange(B_ROW0, 1, B_ROWS, Math.min(14, st.getMaxColumns())).getValues(); const out = {}; // M สวัสดิการ/เดือน (สูตรแผ่น เงินเดือน อ่าน) · N โบนัสตามร้าน
   rows.forEach(r => { const nm = String(r[0]).trim(); if (!nm) return; const alt = {};
     String(r[11] || '').split(/[,;]+/).forEach(p => { const m = /^\s*([^=:]+)\s*[=:]\s*(.+?)\s*$/.exec(p); if (m) parseWd(m[1]).forEach(i => alt[i] = m[2]); });
-    out[nm] = { off: parseWd(r[10]), offText: String(r[10] || '').trim(), alt, test: String(r[9] || '').trim() === 'ทดสอบ' }; });
+    const bonusBy = {}; String(r[13] || '').split(/[,;]+/).forEach(p => { const m = /^\s*([^=:]+?)\s*[=:]\s*([\d.]+)\s*$/.exec(p); if (m) bonusBy[m[1]] = num(m[2]); });
+    out[nm] = { off: parseWd(r[10]), offText: String(r[10] || '').trim(), alt, test: String(r[9] || '').trim() === 'ทดสอบ', bonusBy, bonusText: String(r[13] || '').trim() }; });
   return _M.bex = out;
 }
 /** นาทีต่อคิวของร้าน (ตั้งค่า!M28:M30) — ว่าง = 40 (Kraft/ต่อหัว = 50) */
