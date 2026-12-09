@@ -4,6 +4,8 @@ function officeApi(a, p) {
   switch (p.api) {
     case 'init': return { ok: true, today: p.withToday ? todayData(p.date) : null, me: a, shops: shops().map(s => s.name), barbers: barbers(false).map(b => ({ name: b.name, shop: b.shop, daily: b.daily, min: b.min })), rules: shops().reduce((o, s) => (o[s.name] = { method: s.method, rate: s.rate }, o), {}), types: expenseTypes(), months: monthList(), closed: list('CLOSED_MONTHS'), paid: list('PAID_MONTHS') };
     case 'today': return todayData(p.date, p.lite);
+    case 'alert_review': return alertReview(a, p);
+    case 'alert_reopen': if (!owner) return deny(); return alertReopen(p);
     case 'month': return monthData(p.ym, a);
     case 'daily_get': return dailyGet(p.date, p.shop);
     case 'daily_save': { const pv = prodCheck(p); if (!pv.ok) return pv; let cv = null; if ('count' in p) { cv = countValidate(p, pv.items); if (!cv.ok) return cv; } // เงินสดนับได้: บังคับกรอก · ไม่ตรงต้องมีเหตุผล (ตรวจก่อนบันทึก ไม่ให้ค้างครึ่งทาง)
@@ -132,7 +134,8 @@ function todayData(dateStr, lite) {
   const perBarber = d.map(r => ({ name: r.name, shop: r.shop, heads: r.heads, sales: r.sales, wage: r.paid })).sort((a, b) => S.indexOf(a.shop) - S.indexOf(b.shop) || (a.name < b.name ? -1 : 1));
   // lite = ดูย้อนหลังในหน้าแรก: ส่งเฉพาะส่วนที่ขึ้นกับวันที่ (ยอด/เข้างาน/เป้า) — กล่องต้องดู เงินสด โอนปอน บัญชี ไม่ขึ้นกับวันที่ หน้าเว็บใช้ของรอบล่าสุด (ไม่ต้องอ่านอีก 6-7 แผ่น)
   if (lite && day !== ymd(todayBkk())) return { ok: true, lite: true, date: day, byShop, notYet, offToday, mtd, perBarber };
-  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: alertList(day), cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber };
+  const ad = alertData(day);
+  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: ad.open, done: ad.done, rv: ad.rv, cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber };
 }
 
 /** กล่องเตือนหน้าแรก — รวมสิ่งที่ค้าง/ผิดปกติ (ไม่รวมโอนปอน/บัญชี ซึ่งหน้าเว็บเติมเองจาก pond/bank) */
@@ -147,32 +150,58 @@ function alertList(day) {
   try { const from = ymd(new Date(todayBkk().getTime() - 7 * 86400000)); const tk = tipTaken(); const all = dailyRows(r => r.d >= from && r.d < today); const sl = slipRows(x => x.d >= from && slipCounted(x) && x.amount != null);
     const pt = {}; prodRows(x => x.d >= from && !x.cash).forEach(x => { const k = x.d + '|' + x.shop + '|' + x.name; pt[k] = (pt[k] || 0) + x.amt; }); const ptOf = r => pt[r.d + '|' + r.shop + '|' + r.name] || 0;
     const bad = all.filter(r => r.transfer > 0 || tipOf(r, tk) > 0 || ptOf(r) > 0).filter(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0); return s !== r.transfer + tipOf(r, tk) + ptOf(r); });
-    if (bad.length) out.push({ t: '🧾 สลิปไม่ตรงยอดโอน ' + bad.length + ' รายการ (' + bad.slice(0, 3).map(r => r.name + ' ' + r.d.slice(5)).join(', ') + (bad.length > 3 ? ' …' : '') + ')', go: 'daily', b: 'ดู' });
+    // 1 รายการต่อ ช่าง/วัน — มี k (key) + sig (ค่าที่ไม่ตรง) ให้ผู้จัดการคอมเมนต์ "ตรวจแล้ว" ได้ · sig เปลี่ยน = ขึ้นใหม่
+    bad.forEach(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0), e = r.transfer + tipOf(r, tk) + ptOf(r); out.push({ t: '🧾 สลิปไม่ตรงยอดโอน ' + r.name + ' ' + r.d.slice(5) + ' ' + r.shop + ' (สลิป ' + money(s) + ' / กรอก ' + money(e) + ')', go: 'daily', b: 'ดู', d: r.d, shop: r.shop, k: 'slip|' + r.d + '|' + r.shop + '|' + r.name, sig: s + '/' + e }); });
     const wp = slipRows(x => x.d >= from && slipCounted(x) && slipBadPay(x));
-    if (wp.length) out.push({ t: '🏦 สลิปโอนผิดบัญชี ' + wp.length + ' ใบ (' + wp.slice(-3).reverse().map(x => x.name + ' ' + x.d.slice(5) + ' · ' + (x.amount == null ? '?' : money(x.amount))).join(', ') + (wp.length > 3 ? ' …' : '') + ')', go: 'pond', b: 'ดู' });
+    wp.forEach(x => out.push({ t: '🏦 สลิปโอนผิดบัญชี ' + x.name + ' ' + x.d.slice(5) + ' ' + x.shop + ' · ' + (x.amount == null ? '?' : money(x.amount)), go: 'pond', b: 'ดู', k: 'pay|' + x.d + '|' + x.shop + '|' + x.name + '|' + (x.amount == null ? '?' : x.amount) }));
 const tdm = tipDue(); const td = Object.keys(tdm).map(k => tdm[k]); const late = td.filter(o => o.overdue > 0), over = td.filter(o => o.over > 0);
-    if (late.length) out.push({ t: '💵 ทิปค้างหยิบเกิน 1 วัน: ' + late.map(o => o.name + ' ' + money(o.overdue)).join(', ') + ' — ให้ช่างหยิบ + กดเมนูทิป', go: 'daily', b: 'ดู' });
-    if (over.length) out.push({ t: '💵 ช่างกดหยิบทิปเกินที่กรอก: ' + over.map(o => o.name + ' ' + money(o.over)).join(', '), go: 'daily', b: 'ดู' }); } catch (e) {}
+    late.forEach(o => out.push({ t: '💵 ทิปค้างหยิบเกิน 1 วัน: ' + o.name + ' ' + money(o.overdue) + ' (' + o.shop + ') — ให้ช่างหยิบ + กดเมนูทิป', go: 'daily', b: 'ดู', k: 'tiplate|' + o.shop + '|' + o.name, sig: o.overdue }));
+    over.forEach(o => out.push({ t: '💵 ช่างกดหยิบทิปเกินที่กรอก: ' + o.name + ' ' + money(o.over) + ' (' + o.shop + ')', go: 'daily', b: 'ดู', k: 'tipover|' + o.shop + '|' + o.name, sig: o.over })); } catch (e) {}
   // 3.2) ค่าคอมขายผลิตภัณฑ์: ช่างกดหยิบเกินจำนวนชิ้นที่ผู้จัดการกรอก / ค้างหยิบเกิน 1 วัน
   try { const pd = prodDue(); const ks = Object.keys(pd); const over = ks.filter(k => pd[k].overOld > 0), late = ks.filter(k => pd[k].overdue > 0 && !pd[k].over);
-    if (over.length) out.push({ t: '🧴 ช่างกดหยิบค่าขายผลิตภัณฑ์เกินรายการขาย: ' + over.map(k => k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overOld)).join(', ') + ' — ตรวจสมุด/กรอกรายการขาย แล้วแจ้งช่าง', go: 'daily', b: 'ดู' });
-    if (late.length) out.push({ t: '🧴 ค่าคอมขายผลิตภัณฑ์ค้างหยิบเกิน 1 วัน: ' + late.map(k => k.split('|')[1] + ' ' + money(pd[k].overdue)).join(', '), go: 'daily', b: 'ดู' }); } catch (e) {}
+    over.forEach(k => out.push({ t: '🧴 ช่างกดหยิบค่าขายผลิตภัณฑ์เกินรายการขาย: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overOld) + ' — ตรวจสมุด/กรอกรายการขาย แล้วแจ้งช่าง', go: 'daily', b: 'ดู', k: 'prodover|' + k, sig: pd[k].overOld }));
+    late.forEach(k => out.push({ t: '🧴 ค่าคอมขายผลิตภัณฑ์ค้างหยิบเกิน 1 วัน: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overdue), go: 'daily', b: 'ดู', k: 'prodlate|' + k, sig: pd[k].overdue })); } catch (e) {}
   // 3.4) ใบฝากเงินสดที่ระบบตรวจแล้วไม่ผ่าน (ยอดบนใบไม่ตรง / ไม่ใช่บัญชีร้าน / อ่านรูปไม่ได้)
-  try { const f14 = ymd(new Date(todayBkk().getTime() - 14 * 86400000)); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); if (bad.length) out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + bad.length + ' ใบ (' + bad.slice(-2).map(x => x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt)).join(', ') + ')', go: 'pond', b: 'ดู' }); } catch (e) {}
+  try { const f14 = ymd(new Date(todayBkk().getTime() - 14 * 86400000)); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); bad.forEach(x => out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt) + ' — ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'dep|' + x.d + '|' + x.shop + '|' + x.amt })); } catch (e) {}
   // 3.3) เงินสดนับได้ (จากสมุด) ไม่ตรงกับที่ระบบควรมี — เตือนเฉพาะวันที่ "เริ่ม" ไม่ตรง · ไม่เตือนวันที่อยู่ก่อนวันตั้งต้นเงินสดของร้าน (c.on) เพราะเทียบกับยอดตั้งต้นใหม่ไม่ได้ · และเมื่อวานยังไม่กรอกยอดนับ
   try { const cr = countRows(); if (cr.length) { const first = cr.reduce((m, x) => x.d < m ? x.d : m, cr[0].d); const f7 = ymd(new Date(todayBkk().getTime() - 7 * 86400000));
-      S.forEach(s => { for (let i = 7; i >= 0; i--) { const dd = ymd(new Date(todayBkk().getTime() - i * 86400000)); if (dd < first || dd < f7) continue; const c = countInfo(dd, s); if (c.on && c.amount != null && c.newDiff && !c.ack) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + dd.slice(5) + ' ' + (c.newDiff < 0 ? 'ขาด ' : 'เกิน ') + money(Math.abs(c.newDiff)) + ' (นับได้ ' + money(c.amount) + ' / ควรมี ' + money(c.exp) + ')' + (c.reason ? ' — ' + c.reason : ''), go: 'daily', b: 'ดู', d: dd, shop: s }); } });
+      S.forEach(s => { for (let i = 7; i >= 0; i--) { const dd = ymd(new Date(todayBkk().getTime() - i * 86400000)); if (dd < first || dd < f7) continue; const c = countInfo(dd, s); if (c.on && c.amount != null && c.newDiff && !c.ack) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + dd.slice(5) + ' ' + (c.newDiff < 0 ? 'ขาด ' : 'เกิน ') + money(Math.abs(c.newDiff)) + ' (นับได้ ' + money(c.amount) + ' / ควรมี ' + money(c.exp) + ')' + (c.reason ? ' — ' + c.reason : ''), go: 'daily', b: 'ดู', d: dd, shop: s, k: 'cash|' + s + '|' + dd, sig: c.newDiff, rvd: !!c.reason }); } }); // rvd = ผู้จัดการใส่เหตุผลตอนกรอกแล้ว → ถือว่าตรวจแล้ว
       if (y >= first) { const dy = dailyRows(r => r.d === y); const miss = S.filter(s => dy.some(r => r.shop === s) && countInfo(y, s).amount == null); if (miss.length) out.push({ t: '✏️ ยังไม่กรอกเงินสดนับได้ ' + y.slice(5) + ': ' + miss.join(', '), go: 'daily', b: 'กรอก', d: y, shop: miss[0] }); } } } catch (e) {}
   // 3.35) เงินสดที่มีคนมาเก็บ — รอ owner ยืนยันว่าได้รับ (เฉพาะ owner เห็น) · ที่ได้รับไม่ตรง เห็นทั้งคู่
   try { const cc = cashRows().filter(x => x.d >= CASH_CONFIRM_FROM && !/ธนาคาร|โอน/.test(x.method));
     cc.filter(x => !x.chk).forEach(x => out.push({ t: '🧾 ' + (x.who || 'มีคน') + 'เก็บเงินสด ' + x.shop + ' ' + money(x.amt) + ' (' + x.d.slice(5) + ') — รอ owner ยืนยัน', go: 'pond', b: 'ยืนยัน', own: true }));
-    cc.filter(x => /^⚠/.test(x.chk)).slice(-3).forEach(x => out.push({ t: '🧾 เงินสดที่เก็บ ' + x.shop + ' ' + x.d.slice(5) + ' ไม่ตรง: ' + x.chk.slice(2), go: 'pond', b: 'ดู' })); } catch (e) {}
+    cc.filter(x => /^⚠/.test(x.chk)).slice(-3).forEach(x => out.push({ t: '🧾 เงินสดที่เก็บ ' + x.shop + ' ' + x.d.slice(5) + ' ไม่ตรง: ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'coll|' + x.d + '|' + x.shop + '|' + x.amt })); } catch (e) {}
   // 3.5) เงินสดลิ้นชักเกินกำหนด (CASH_MAX) → ให้ช่างนำฝากธนาคาร แล้วลงเมนู เก็บเงินสด › โอนเข้าธนาคาร · เห็นทั้ง owner และ manager
   try { const cb = cashBalance(); Object.keys(CASH_MAX).forEach(s => { const b = cb[s] ? num(cb[s].balance) : 0; if (b > CASH_MAX[s]) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + money(b) + ' (เกิน ' + money(CASH_MAX[s]) + ') — ให้ช่างนำฝากธนาคาร + ลงเมนู เก็บเงินสด', go: 'pond', b: 'ดู' }); }); } catch (e) {}
   // 4) ช่างลืมกดเลิกงาน (เมื่อวาน)
   const noOut = timeRows(r => r.d === y && !!r.tin && !r.tout).map(r => r.name); if (noOut.length) out.push({ t: '🕗 ไม่ได้กดเลิกงาน ' + y.slice(5) + ': ' + noOut.join(', ') });
   return out;
 }
+/* ---------- ต้องดู › ตรวจแล้ว (owner สั่ง 9 ธ.ค. 69) ----------
+ * รายการ "ยอดไม่ตรง" ใน ต้องดู มี k + sig · ผู้จัดการ/owner กด "ตรวจแล้ว" + คอมเมนต์ → แผ่น "ตรวจแล้ว" (1 แถวต่อ k) → รายการย้ายไปกล่อง ตรวจแล้ว
+ * sig (ค่าที่ไม่ตรง) เปลี่ยนจากตอนตรวจ → รายการกลับมาขึ้น ต้องดู ใหม่ · เงินสดนับได้ที่ผู้จัดการใส่เหตุผลตอนกรอก = ตรวจแล้ว (ไม่ต้องรอ owner รับทราบ) */
+const SH_REVIEW = 'ตรวจแล้ว', RV_HEAD = ['key', 'sig', 'รายการ', 'คอมเมนต์', 'ผู้ตรวจ', 'เวลา', 'วันที่ตรวจ'];
+function reviewRows() { return memoRead('review', () => { const s = ss().getSheetByName(SH_REVIEW); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, 7).getValues(); }).map((r, i) => ({ row: i + 2, k: String(r[0]).trim(), sig: String(r[1]), t: String(r[2]), c: String(r[3]), by: String(r[4]), at: String(r[5]), d: dateKey(r[6]) })).filter(x => x.k); }
+function alertData(day) {
+  const all = alertList(day); let rows = []; try { rows = reviewRows(); } catch (e) {} const rv = {}; rows.forEach(x => rv[x.k] = x.sig);
+  const f30 = ymd(new Date(todayBkk().getTime() - 30 * 86400000)); const sg = a => String(a.sig == null ? '' : a.sig);
+  const open = all.filter(a => !(a.k && (a.rvd || rv[a.k] === sg(a))));
+  const done = rows.filter(x => x.d >= f30).map(x => ({ k: x.k, t: x.t, c: x.c, by: x.by, at: x.at, d: x.d }));
+  try { countRows().filter(x => x.d >= f30 && x.reason).forEach(x => done.push({ k: 'cash|' + x.shop + '|' + x.d, t: '💵 เงินสดลิ้นชัก' + x.shop + ' ' + x.d.slice(5) + ' นับได้ ' + money(x.amount) + (x.diff0 ? ' (ต่างตอนกรอก ' + (x.diff0 > 0 ? '+' : '') + money(x.diff0) + ')' : ''), c: x.reason, by: x.by, at: x.at, d: x.d, fixed: true })); } catch (e) {}
+  done.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
+  return { open, done, rv };
+}
+function alertReview(a, p) {
+  const k = clean(p.k, 120), c = clean(p.comment, 300); if (!k) return { ok: false, msg: 'ไม่พบรายการ' }; if (c.length < 3) return { ok: false, msg: 'ใส่คอมเมนต์ว่าตรวจแล้วพบอะไร' };
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try { let s = ss().getSheetByName(SH_REVIEW); if (!s) { s = ss().insertSheet(SH_REVIEW); s.getRange(1, 1, 1, 7).setValues([RV_HEAD]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:F').setNumberFormat('@'); s.getRange('G:G').setNumberFormat('yyyy-mm-dd'); }
+    clearMemo(); const ex = reviewRows().find(x => x.k === k); const row = ex ? ex.row : s.getLastRow() + 1;
+    s.getRange(row, 1, 1, 7).setValues([[k, String(p.sig == null ? '' : p.sig).slice(0, 60), clean(p.t, 300), c, a.name, nowText(), todayBkk()]]); clearMemo();
+  } finally { lock.releaseLock(); }
+  return { ok: true, msg: 'ย้ายไป "ตรวจแล้ว" แล้ว' };
+}
+function alertReopen(p) { clearMemo(); const ex = reviewRows().find(x => x.k === clean(p.k, 120)); if (!ex) return { ok: false, msg: 'ไม่พบรายการ' }; ss().getSheetByName(SH_REVIEW).deleteRow(ex.row); clearMemo(); return { ok: true, msg: 'เปิดรายการใหม่แล้ว' }; }
+
 /** ตั้งต้นเงินสดใหม่: นับเงินจริง ณ สิ้นวัน D → ตั้งค่า!K = ยอดนับได้, L = D+1 (เริ่มนับใหม่วันถัดไป) · บันทึกประวัติไว้ในแผ่น เงินสด (วิธี "นับเงิน") */
 function cashReset(a, p) {
   const shop = clean(p.shop, 20); const i = shops().findIndex(s => s.name === shop); if (i < 0) return { ok: false, msg: 'ไม่พบร้าน' };
@@ -399,7 +428,7 @@ function barberSave(p) {
 const SH_COUNT = 'นับเงินสด';
 // A วันที่ B ร้าน C นับได้ D ระบบควรมีตอนกรอก E ผู้กรอก F เวลา G ส่วนต่างของวันนั้น H เหตุผล (เมื่อบันทึกทั้งที่ไม่ตรง) I owner รับทราบ
 function countSheet() { let s = ss().getSheetByName(SH_COUNT); if (s) return s; s = ss().insertSheet(SH_COUNT); s.getRange('A1:I1').setValues([['วันที่', 'ร้าน', 'เงินสดนับได้', 'ระบบควรมีตอนกรอก', 'ผู้กรอก', 'เวลา', 'ส่วนต่าง', 'เหตุผล', 'owner รับทราบ']]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:A').setNumberFormat('yyyy-mm-dd'); s.getRange('C:D').setNumberFormat('#,##0'); s.getRange('G:G').setNumberFormat('#,##0'); return s; }
-function countRows() { return memoRead('count', () => { const s = ss().getSheetByName(SH_COUNT); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, 9).getValues(); }).map((r, i) => ({ row: i + 2, d: dateKey(r[0]), shop: String(r[1]).trim(), amount: r[2] === '' ? null : num(r[2]), by: String(r[4] || ''), at: String(r[5] || ''), reason: String(r[7] || ''), ack: String(r[8] || '') })).filter(x => x.d && x.amount != null); }
+function countRows() { return memoRead('count', () => { const s = ss().getSheetByName(SH_COUNT); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, 9).getValues(); }).map((r, i) => ({ row: i + 2, d: dateKey(r[0]), shop: String(r[1]).trim(), amount: r[2] === '' ? null : num(r[2]), by: String(r[4] || ''), at: String(r[5] || ''), reason: String(r[7] || ''), ack: String(r[8] || ''), diff0: num(r[6]) })).filter(x => x.d && x.amount != null); }
 /** ยอดนับของ วัน/ร้าน: ที่ manager กรอก → ไม่มีก็ใช้ยอดจากข้อความสรุปร้าน (Kraft) */
 function countOf(day, shop) { const m = countRows().filter(x => x.d === day && x.shop === shop).pop(); if (m) return { amount: m.amount, by: m.by, src: 'manager', reason: m.reason, ack: m.ack, row: m.row }; let n = null; try { n = noteRows(x => x.d === day && x.shop === shop && x.cash != null)[0]; } catch (e) {} return n ? { amount: n.cash, by: n.name, src: 'สรุปร้าน', reason: '', ack: '', row: 0 } : null; }
 /** ยอดที่ควรมี ณ สิ้นวัน = cashBalance(วันนั้น) + carry · carry = ส่วนต่างของครั้งนับก่อนหน้าที่ยังไม่ได้แก้ → วันใหม่เริ่มเทียบจากยอดนับจริงครั้งก่อน ไม่สะสม */
