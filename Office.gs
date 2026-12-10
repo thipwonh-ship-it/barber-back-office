@@ -135,7 +135,7 @@ function todayData(dateStr, lite) {
   // lite = ดูย้อนหลังในหน้าแรก: ส่งเฉพาะส่วนที่ขึ้นกับวันที่ (ยอด/เข้างาน/เป้า) — กล่องต้องดู เงินสด โอนปอน บัญชี ไม่ขึ้นกับวันที่ หน้าเว็บใช้ของรอบล่าสุด (ไม่ต้องอ่านอีก 6-7 แผ่น)
   if (lite && day !== ymd(todayBkk())) return { ok: true, lite: true, date: day, byShop, notYet, offToday, mtd, perBarber };
   const ad = alertData(day);
-  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: ad.open, done: ad.done, rv: ad.rv, cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber };
+  return { ok: true, date: day, byShop, notYet, offToday, mtd, alerts: ad.open, done: ad.done, rv: ad.rv, fw: ad.fw, live: ad.live, cash: cashBalance(), pond: pondData().today, recent: byDateDesc(expenseRows(ymStr)).slice(0, 8), lastCollect: byDateDesc(cashRows()).slice(0, 3), home: (() => { try { return homeData(); } catch (e) { return null; } })(), bank: (() => { try { const b = bankData(); return { balance: b.balance, open: b.open, from: b.from, last: b.days[0] || null, check: b.checks[0] || null, float: b.float, used: b.used, mism: b.mism, miss: b.miss, low: b.low, missM: b.tr ? b.tr.missM : [], diffM: b.tr ? b.tr.diffM : [] }; } catch (e) { return null; } })(), perBarber };
 }
 
 /** กล่องเตือนหน้าแรก — รวมสิ่งที่ค้าง/ผิดปกติ (ไม่รวมโอนปอน/บัญชี ซึ่งหน้าเว็บเติมเองจาก pond/bank) */
@@ -151,26 +151,26 @@ function alertList(day) {
     const pt = {}; prodRows(x => x.d >= from && !x.cash).forEach(x => { const k = x.d + '|' + x.shop + '|' + x.name; pt[k] = (pt[k] || 0) + x.amt; }); const ptOf = r => pt[r.d + '|' + r.shop + '|' + r.name] || 0;
     const bad = all.filter(r => r.transfer > 0 || tipOf(r, tk) > 0 || ptOf(r) > 0).filter(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0); return s !== r.transfer + tipOf(r, tk) + ptOf(r); });
     // 1 รายการต่อ ช่าง/วัน — มี k (key) + sig (ค่าที่ไม่ตรง) ให้ผู้จัดการคอมเมนต์ "ตรวจแล้ว" ได้ · sig เปลี่ยน = ขึ้นใหม่
-    bad.forEach(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0), e = r.transfer + tipOf(r, tk) + ptOf(r); out.push({ t: '🧾 สลิปไม่ตรงยอดโอน ' + r.name + ' ' + r.d.slice(5) + ' ' + r.shop + ' (สลิป ' + money(s) + ' / กรอก ' + money(e) + ')', go: 'daily', b: 'ดู', d: r.d, shop: r.shop, k: 'slip|' + r.d + '|' + r.shop + '|' + r.name, sig: s + '/' + e }); });
+    bad.forEach(r => { const s = sl.filter(x => x.d === r.d && x.shop === r.shop && x.name === r.name).reduce((a, x) => a + num(x.amount), 0), e = r.transfer + tipOf(r, tk) + ptOf(r); out.push({ t: '🧾 สลิปไม่ตรงยอดโอน ' + r.name + ' ' + r.d.slice(5) + ' ' + r.shop + ' (สลิป ' + money(s) + ' / กรอก ' + money(e) + ')', go: 'daily', b: 'ดู', d: r.d, shop: r.shop, k: 'slip|' + r.d + '|' + r.shop + '|' + r.name, sig: s + '/' + e, amt: Math.abs(s - e) }); });
     const wp = slipRows(x => x.d >= from && slipCounted(x) && slipBadPay(x));
-    wp.forEach(x => out.push({ t: '🏦 สลิปโอนผิดบัญชี ' + x.name + ' ' + x.d.slice(5) + ' ' + x.shop + ' · ' + (x.amount == null ? '?' : money(x.amount)), go: 'pond', b: 'ดู', k: 'pay|' + x.d + '|' + x.shop + '|' + x.name + '|' + (x.amount == null ? '?' : x.amount) }));
+    wp.forEach(x => out.push({ t: '🏦 สลิปโอนผิดบัญชี ' + x.name + ' ' + x.d.slice(5) + ' ' + x.shop + ' · ' + (x.amount == null ? '?' : money(x.amount)), go: 'pond', b: 'ดู', k: 'pay|' + x.d + '|' + x.shop + '|' + x.name + '|' + (x.amount == null ? '?' : x.amount), amt: num(x.amount) }));
 const tdm = tipDue(); const td = Object.keys(tdm).map(k => tdm[k]); const late = td.filter(o => o.overdue > 0), over = td.filter(o => o.over > 0);
-    late.forEach(o => out.push({ t: '💵 ทิปค้างหยิบเกิน 1 วัน: ' + o.name + ' ' + money(o.overdue) + ' (' + o.shop + ') — ให้ช่างหยิบ + กดเมนูทิป', go: 'daily', b: 'ดู', k: 'tiplate|' + o.shop + '|' + o.name, sig: o.overdue }));
-    over.forEach(o => out.push({ t: '💵 ช่างกดหยิบทิปเกินที่กรอก: ' + o.name + ' ' + money(o.over) + ' (' + o.shop + ')', go: 'daily', b: 'ดู', k: 'tipover|' + o.shop + '|' + o.name, sig: o.over })); } catch (e) {}
+    late.forEach(o => out.push({ t: '💵 ทิปค้างหยิบเกิน 1 วัน: ' + o.name + ' ' + money(o.overdue) + ' (' + o.shop + ') — ให้ช่างหยิบ + กดเมนูทิป', go: 'daily', b: 'ดู', k: 'tiplate|' + o.shop + '|' + o.name, sig: o.overdue, amt: o.overdue }));
+    over.forEach(o => out.push({ t: '💵 ช่างกดหยิบทิปเกินที่กรอก: ' + o.name + ' ' + money(o.over) + ' (' + o.shop + ')', go: 'daily', b: 'ดู', k: 'tipover|' + o.shop + '|' + o.name, sig: o.over, amt: o.over })); } catch (e) {}
   // 3.2) ค่าคอมขายผลิตภัณฑ์: ช่างกดหยิบเกินจำนวนชิ้นที่ผู้จัดการกรอก / ค้างหยิบเกิน 1 วัน
   try { const pd = prodDue(); const ks = Object.keys(pd); const over = ks.filter(k => pd[k].overOld > 0), late = ks.filter(k => pd[k].overdue > 0 && !pd[k].over);
-    over.forEach(k => out.push({ t: '🧴 ช่างกดหยิบค่าขายผลิตภัณฑ์เกินรายการขาย: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overOld) + ' — ตรวจสมุด/กรอกรายการขาย แล้วแจ้งช่าง', go: 'daily', b: 'ดู', k: 'prodover|' + k, sig: pd[k].overOld }));
-    late.forEach(k => out.push({ t: '🧴 ค่าคอมขายผลิตภัณฑ์ค้างหยิบเกิน 1 วัน: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overdue), go: 'daily', b: 'ดู', k: 'prodlate|' + k, sig: pd[k].overdue })); } catch (e) {}
+    over.forEach(k => out.push({ t: '🧴 ช่างกดหยิบค่าขายผลิตภัณฑ์เกินรายการขาย: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overOld) + ' — ตรวจสมุด/กรอกรายการขาย แล้วแจ้งช่าง', go: 'daily', b: 'ดู', k: 'prodover|' + k, sig: pd[k].overOld, amt: pd[k].overOld }));
+    late.forEach(k => out.push({ t: '🧴 ค่าคอมขายผลิตภัณฑ์ค้างหยิบเกิน 1 วัน: ' + k.split('|')[1] + ' (' + k.split('|')[0] + ') ' + money(pd[k].overdue), go: 'daily', b: 'ดู', k: 'prodlate|' + k, sig: pd[k].overdue, amt: pd[k].overdue })); } catch (e) {}
   // 3.4) ใบฝากเงินสดที่ระบบตรวจแล้วไม่ผ่าน (ยอดบนใบไม่ตรง / ไม่ใช่บัญชีร้าน / อ่านรูปไม่ได้)
-  try { const f14 = ymd(new Date(todayBkk().getTime() - 14 * 86400000)); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); bad.forEach(x => out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt) + ' — ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'dep|' + x.d + '|' + x.shop + '|' + x.amt })); } catch (e) {}
+  try { const f14 = ymd(new Date(todayBkk().getTime() - 14 * 86400000)); const bad = cashRows().filter(x => x.d >= f14 && /ธนาคาร|โอน/.test(x.method) && /^⚠/.test(x.chk)); bad.forEach(x => out.push({ t: '🏧 ใบฝากเงินสดต้องตรวจ ' + x.shop + ' ' + x.d.slice(5) + ' ' + money(x.amt) + ' — ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'dep|' + x.d + '|' + x.shop + '|' + x.amt, amt: x.amt })); } catch (e) {}
   // 3.3) เงินสดนับได้ (จากสมุด) ไม่ตรงกับที่ระบบควรมี — เตือนเฉพาะวันที่ "เริ่ม" ไม่ตรง · ไม่เตือนวันที่อยู่ก่อนวันตั้งต้นเงินสดของร้าน (c.on) เพราะเทียบกับยอดตั้งต้นใหม่ไม่ได้ · และเมื่อวานยังไม่กรอกยอดนับ
   try { const cr = countRows(); if (cr.length) { const first = cr.reduce((m, x) => x.d < m ? x.d : m, cr[0].d); const f7 = ymd(new Date(todayBkk().getTime() - 7 * 86400000));
-      S.forEach(s => { for (let i = 7; i >= 0; i--) { const dd = ymd(new Date(todayBkk().getTime() - i * 86400000)); if (dd < first || dd < f7) continue; const c = countInfo(dd, s); if (c.on && c.amount != null && c.newDiff && !c.ack) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + dd.slice(5) + ' ' + (c.newDiff < 0 ? 'ขาด ' : 'เกิน ') + money(Math.abs(c.newDiff)) + ' (นับได้ ' + money(c.amount) + ' / ควรมี ' + money(c.exp) + ')' + (c.reason ? ' — ' + c.reason : ''), go: 'daily', b: 'ดู', d: dd, shop: s, k: 'cash|' + s + '|' + dd, sig: c.newDiff, rvd: !!c.reason }); } }); // rvd = ผู้จัดการใส่เหตุผลตอนกรอกแล้ว → ถือว่าตรวจแล้ว
+      S.forEach(s => { for (let i = 7; i >= 0; i--) { const dd = ymd(new Date(todayBkk().getTime() - i * 86400000)); if (dd < first || dd < f7) continue; const c = countInfo(dd, s); if (c.on && c.amount != null && c.newDiff && !c.ack) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + dd.slice(5) + ' ' + (c.newDiff < 0 ? 'ขาด ' : 'เกิน ') + money(Math.abs(c.newDiff)) + ' (นับได้ ' + money(c.amount) + ' / ควรมี ' + money(c.exp) + ')' + (c.reason ? ' — ' + c.reason : ''), go: 'daily', b: 'ดู', d: dd, shop: s, k: 'cash|' + s + '|' + dd, sig: c.newDiff, amt: Math.abs(c.newDiff) }); } });
       if (y >= first) { const dy = dailyRows(r => r.d === y); const miss = S.filter(s => dy.some(r => r.shop === s) && countInfo(y, s).amount == null); if (miss.length) out.push({ t: '✏️ ยังไม่กรอกเงินสดนับได้ ' + y.slice(5) + ': ' + miss.join(', '), go: 'daily', b: 'กรอก', d: y, shop: miss[0] }); } } } catch (e) {}
   // 3.35) เงินสดที่มีคนมาเก็บ — รอ owner ยืนยันว่าได้รับ (เฉพาะ owner เห็น) · ที่ได้รับไม่ตรง เห็นทั้งคู่
   try { const cc = cashRows().filter(x => x.d >= CASH_CONFIRM_FROM && !/ธนาคาร|โอน/.test(x.method));
     cc.filter(x => !x.chk).forEach(x => out.push({ t: '🧾 ' + (x.who || 'มีคน') + 'เก็บเงินสด ' + x.shop + ' ' + money(x.amt) + ' (' + x.d.slice(5) + ') — รอ owner ยืนยัน', go: 'pond', b: 'ยืนยัน', own: true }));
-    cc.filter(x => /^⚠/.test(x.chk)).slice(-3).forEach(x => out.push({ t: '🧾 เงินสดที่เก็บ ' + x.shop + ' ' + x.d.slice(5) + ' ไม่ตรง: ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'coll|' + x.d + '|' + x.shop + '|' + x.amt })); } catch (e) {}
+    cc.filter(x => /^⚠/.test(x.chk)).slice(-3).forEach(x => out.push({ t: '🧾 เงินสดที่เก็บ ' + x.shop + ' ' + x.d.slice(5) + ' ไม่ตรง: ' + x.chk.slice(2), go: 'pond', b: 'ดู', k: 'coll|' + x.d + '|' + x.shop + '|' + x.amt, amt: x.amt })); } catch (e) {}
   // 3.5) เงินสดลิ้นชักเกินกำหนด (CASH_MAX) → ให้ช่างนำฝากธนาคาร แล้วลงเมนู เก็บเงินสด › โอนเข้าธนาคาร · เห็นทั้ง owner และ manager
   try { const cb = cashBalance(); Object.keys(CASH_MAX).forEach(s => { const b = cb[s] ? num(cb[s].balance) : 0; if (b > CASH_MAX[s]) out.push({ t: '💵 เงินสดลิ้นชัก' + s + ' ' + money(b) + ' (เกิน ' + money(CASH_MAX[s]) + ') — ให้ช่างนำฝากธนาคาร + ลงเมนู เก็บเงินสด', go: 'pond', b: 'ดู' }); }); } catch (e) {}
   // 4) ช่างลืมกดเลิกงาน (เมื่อวาน)
@@ -179,26 +179,28 @@ const tdm = tipDue(); const td = Object.keys(tdm).map(k => tdm[k]); const late =
 }
 /* ---------- ต้องดู › ตรวจแล้ว (owner สั่ง 9 ธ.ค. 69) ----------
  * รายการ "ยอดไม่ตรง" ใน ต้องดู มี k + sig · ผู้จัดการ/owner กด "ตรวจแล้ว" + คอมเมนต์ → แผ่น "ตรวจแล้ว" (1 แถวต่อ k) → รายการย้ายไปกล่อง ตรวจแล้ว
- * sig (ค่าที่ไม่ตรง) เปลี่ยนจากตอนตรวจ → รายการกลับมาขึ้น ต้องดู ใหม่ · เงินสดนับได้ที่ผู้จัดการใส่เหตุผลตอนกรอก = ตรวจแล้ว (ไม่ต้องรอ owner รับทราบ) */
-const SH_REVIEW = 'ตรวจแล้ว', RV_HEAD = ['key', 'sig', 'รายการ', 'คอมเมนต์', 'ผู้ตรวจ', 'เวลา', 'วันที่ตรวจ'];
-function reviewRows() { return memoRead('review', () => { const s = ss().getSheetByName(SH_REVIEW); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, 7).getValues(); }).map((r, i) => ({ row: i + 2, k: String(r[0]).trim(), sig: String(r[1]), t: String(r[2]), c: String(r[3]), by: String(r[4]), at: String(r[5]), d: dateKey(r[6]) })).filter(x => x.k); }
+ * สถานะ 2 แบบ (owner 10 ธ.ค.): ok = "ตัวเลขถูกแล้ว มีคำอธิบาย" → ย้ายไปกล่อง ตรวจแล้ว · follow = "กำลังตาม ยังไม่จบ" → ยังอยู่ใน ต้องดู พร้อมป้าย + คอมเมนต์
+ * sig (ค่าที่ไม่ตรง) เปลี่ยนจากตอนตรวจ → รายการ ok กลับมาขึ้น ต้องดู ใหม่ · เหตุผลที่ผู้จัดการใส่ตอนกรอกเงินสดนับได้ ไม่ปิดรายการ (ต้องกด ตรวจแล้ว เอง)
+ * live = k→sig ของทุกรายการยอดไม่ตรงที่ระบบยังตรวจเจอ (หน้าเว็บใช้บอกว่า รายการใน ตรวจแล้ว "ยังไม่ตรง" หรือ "ตรงแล้ว") */
+const SH_REVIEW = 'ตรวจแล้ว', RV_HEAD = ['key', 'sig', 'รายการ', 'คอมเมนต์', 'ผู้ตรวจ', 'เวลา', 'วันที่ตรวจ', 'สถานะ', 'ยอดต่าง'];
+function reviewRows() { return memoRead('review', () => { const s = ss().getSheetByName(SH_REVIEW); if (!s || s.getLastRow() < 2) return []; return s.getRange(2, 1, s.getLastRow() - 1, Math.min(9, s.getMaxColumns())).getValues(); }).map((r, i) => ({ row: i + 2, k: String(r[0]).trim(), sig: String(r[1]), t: String(r[2]), c: String(r[3]), by: String(r[4]), at: String(r[5]), d: dateKey(r[6]), mode: String(r[7] || 'ok').trim() === 'follow' ? 'follow' : 'ok', amt: num(r[8]) })).filter(x => x.k); }
 function alertData(day) {
-  const all = alertList(day); let rows = []; try { rows = reviewRows(); } catch (e) {} const rv = {}; rows.forEach(x => rv[x.k] = x.sig);
-  const f30 = ymd(new Date(todayBkk().getTime() - 30 * 86400000)); const sg = a => String(a.sig == null ? '' : a.sig);
-  const open = all.filter(a => !(a.k && (a.rvd || rv[a.k] === sg(a))));
-  const done = rows.filter(x => x.d >= f30).map(x => ({ k: x.k, t: x.t, c: x.c, by: x.by, at: x.at, d: x.d }));
-  try { countRows().filter(x => x.d >= f30 && x.reason).forEach(x => done.push({ k: 'cash|' + x.shop + '|' + x.d, t: '💵 เงินสดลิ้นชัก' + x.shop + ' ' + x.d.slice(5) + ' นับได้ ' + money(x.amount) + (x.diff0 ? ' (ต่างตอนกรอก ' + (x.diff0 > 0 ? '+' : '') + money(x.diff0) + ')' : ''), c: x.reason, by: x.by, at: x.at, d: x.d, fixed: true })); } catch (e) {}
-  done.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
-  return { open, done, rv };
+  const all = alertList(day); let rows = []; try { rows = reviewRows(); } catch (e) {} const by = {}; rows.forEach(x => by[x.k] = x);
+  const f30 = ymd(new Date(todayBkk().getTime() - 30 * 86400000)); const sg = a => String(a.sig == null ? '' : a.sig); const live = {};
+  const open = []; all.forEach(a => { if (!a.k) { open.push(a); return; } live[a.k] = sg(a); const r = by[a.k]; if (r && r.mode === 'ok' && r.sig === sg(a)) return; if (r && r.mode === 'follow') a.fw = { c: r.c, by: r.by, at: r.at }; open.push(a); });
+  const done = rows.filter(x => x.mode === 'ok' && x.d >= f30).map(x => ({ k: x.k, sig: x.sig, t: x.t, c: x.c, by: x.by, at: x.at, d: x.d, amt: x.amt })).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
+  const rv = {}; rows.forEach(x => { if (x.mode === 'ok') rv[x.k] = x.sig; }); const fw = {}; rows.forEach(x => { if (x.mode === 'follow') fw[x.k] = { c: x.c, by: x.by, at: x.at }; });
+  return { open, done, rv, fw, live };
 }
 function alertReview(a, p) {
-  const k = clean(p.k, 120), c = clean(p.comment, 300); if (!k) return { ok: false, msg: 'ไม่พบรายการ' }; if (c.length < 3) return { ok: false, msg: 'ใส่คอมเมนต์ว่าตรวจแล้วพบอะไร' };
+  const k = clean(p.k, 120), c = clean(p.comment, 300); if (!k) return { ok: false, msg: 'ไม่พบรายการ' }; const mode = p.mode === 'ok' ? 'ok' : p.mode === 'follow' ? 'follow' : ''; if (!mode) return { ok: false, msg: 'เลือกก่อนว่า ตัวเลขถูกแล้ว หรือ กำลังตาม' }; if (c.length < 3) return { ok: false, msg: 'ใส่คอมเมนต์ว่าตรวจแล้วพบอะไร' };
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
-  try { let s = ss().getSheetByName(SH_REVIEW); if (!s) { s = ss().insertSheet(SH_REVIEW); s.getRange(1, 1, 1, 7).setValues([RV_HEAD]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:F').setNumberFormat('@'); s.getRange('G:G').setNumberFormat('yyyy-mm-dd'); }
+  try { let s = ss().getSheetByName(SH_REVIEW); if (!s) { s = ss().insertSheet(SH_REVIEW); s.getRange(1, 1, 1, 9).setValues([RV_HEAD]).setFontWeight('bold'); s.setFrozenRows(1); s.getRange('A:F').setNumberFormat('@'); s.getRange('G:G').setNumberFormat('yyyy-mm-dd'); s.getRange('H:H').setNumberFormat('@'); }
+    ensureCols(s, 9, { 8: 'สถานะ', 9: 'ยอดต่าง' });
     clearMemo(); const ex = reviewRows().find(x => x.k === k); const row = ex ? ex.row : s.getLastRow() + 1;
-    s.getRange(row, 1, 1, 7).setValues([[k, String(p.sig == null ? '' : p.sig).slice(0, 60), clean(p.t, 300), c, a.name, nowText(), todayBkk()]]); clearMemo();
+    s.getRange(row, 1, 1, 9).setValues([[k, String(p.sig == null ? '' : p.sig).slice(0, 60), clean(p.t, 300), c, a.name, nowText(), todayBkk(), mode, Math.abs(num(p.amt))]]); clearMemo();
   } finally { lock.releaseLock(); }
-  return { ok: true, msg: 'ย้ายไป "ตรวจแล้ว" แล้ว' };
+  return { ok: true, msg: mode === 'ok' ? 'ย้ายไป "ตรวจแล้ว" แล้ว' : 'บันทึกว่ากำลังตามแล้ว' };
 }
 function alertReopen(p) { clearMemo(); const ex = reviewRows().find(x => x.k === clean(p.k, 120)); if (!ex) return { ok: false, msg: 'ไม่พบรายการ' }; ss().getSheetByName(SH_REVIEW).deleteRow(ex.row); clearMemo(); return { ok: true, msg: 'เปิดรายการใหม่แล้ว' }; }
 
